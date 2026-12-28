@@ -272,9 +272,8 @@ int build_gsub_ccmp(Buf *out, const CcmpRule *rules, int nr) {
     int *lset_off = malloc(nf * sizeof(int));
     int *lset_size = malloc(nf * sizeof(int));
     for (int f = 0; f < nf; f++) {
-        int cnt = 0;
         int size = 2;
-        for (int r = 0; r < nr; r++) if (gids[r] == firsts[f]) { cnt++; size += 2; }
+        for (int r = 0; r < nr; r++) if (gids[r] == firsts[f]) size += 2;
         for (int r = 0; r < nr; r++) if (gids[r] == firsts[f]) size += 4 + 2 * (rules[r].n - 1);
         lset_off[f] = lset;
         lset_size[f] = size;
