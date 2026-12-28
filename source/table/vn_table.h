@@ -1,3 +1,9 @@
+// source/table/vn_table.h
+// Vietnamese precomposed compose table for the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
+// one vietnamese entry: target codepoint, base letter and up to two marks
 typedef struct { int cp; char base; int nm; int marks[2]; } VnEntry;
 
 static const VnEntry VIET[] = {

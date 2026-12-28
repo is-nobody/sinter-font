@@ -1,3 +1,8 @@
+// sinter_font.c
+// Top-level font assembly of the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,17 +26,19 @@
 #include "layout.h"
 #include "ttf.h"
 
+// ascii characters that take the strong (wider) soften radius
 static const char STRONG[] =
     "!!\"#$%()+,-.01245689=@ACDEGHIJKLMNOPQRSTUW[]_abcdefijklopqrtuvwxyz{|}";
 static int is_strong(int cp) {
-
     for (int i = 0; i < N_STRONG_EXTRA; i++)
         if (cp == STRONG_EXTRA[i]) return 1;
     return cp > 0 && cp < 128 && strchr(STRONG, cp) != NULL;
 }
 
+// growable array of built glyph records
 typedef struct { GlyphRec *g; int n, cap; } Font;
 
+// appends a glyph record and returns its index, growing the array as needed
 static int font_push(Font *f, GlyphRec r) {
     if (f->n == f->cap) {
         f->cap = f->cap ? f->cap * 2 : 256;
@@ -41,8 +48,11 @@ static int font_push(Font *f, GlyphRec r) {
     return f->n++;
 }
 
+// placement metrics of one built letter: glyph id, place_glyph shift, side bearings,
+// and the unsoftened ink span (ubx0..ubx1)
 typedef struct { int gid; double shift, lsb, rsb, ubx0, ubx1; } LetterInfo;
 
+// fits every ring of rs into contours and stores them in ol
 static void fit_rings(const Rings *rs, Outline *ol) {
     ol->n = 0;
     ol->c = calloc(rs->n > 0 ? rs->n : 1, sizeof(Contour));
@@ -50,6 +60,7 @@ static void fit_rings(const Rings *rs, Outline *ol) {
         if (fit_ring(rs->r[r].p, rs->r[r].n, &ol->c[ol->n])) ol->n++;
 }
 
+// computes the horizontal extent [minx, maxx] over every ring
 static void ring_span(const Rings *rs, double *minx, double *maxx) {
     *minx = 1e30;
     *maxx = -1e30;
@@ -60,9 +71,10 @@ static void ring_span(const Rings *rs, double *minx, double *maxx) {
         }
 }
 
+// strokes, softens and places one letter, recording its metrics
 static void add_letter(Font *f, Glyph *g, int cp, LetterInfo *li) {
     Rings rs;
-    glyph_soft_rings(g, is_strong(cp) ? 4.0 : 3.0, &rs);
+    glyph_soft_rings(g, is_strong(cp) ? 4.0 : 3.0, &rs);   // strong glyphs get the wider radius
     double minx, maxx, dx;
     ring_span(&rs, &minx, &maxx);
     li->ubx0 = minx;
@@ -79,6 +91,7 @@ static void add_letter(Font *f, Glyph *g, int cp, LetterInfo *li) {
     rings_free(&rs);
 }
 
+// adds a standalone glyph with a fixed advance, no side-bearing logic
 static int add_plain(Font *f, Glyph *g, int cp, double adv) {
     Rings rs;
     glyph_soft_rings(g, 3.0, &rs);
@@ -90,6 +103,7 @@ static int add_plain(Font *f, Glyph *g, int cp, double adv) {
     return font_push(f, r);
 }
 
+// adds a composite glyph assembled from references to existing glyphs
 static int add_composite(Font *f, int cp, double adv, const Comp *c, int n) {
     GlyphRec r = {0};
     r.cp = cp;
@@ -100,8 +114,11 @@ static int add_composite(Font *f, int cp, double adv, const Comp *c, int n) {
     return font_push(f, r);
 }
 
+// canonical glyph ids per combining mark, indexed by cp - 0x0300
 static int canon_gid[0x40];
+// canonical glyph ids per horn base letter
 static int horn_gid[128];
+// returns (and lazily creates) the canonical glyph for a combining mark
 static int mark_gid(Font *f, int cp) {
     int idx = cp - 0x0300;
     if (canon_gid[idx] >= 0) return canon_gid[idx];
@@ -112,6 +129,7 @@ static int mark_gid(Font *f, int cp) {
     return canon_gid[idx];
 }
 
+// returns (and lazily creates) the canonical horn glyph for a base letter
 static int horn_canon(Font *f, int base) {
     if (horn_gid[base] >= 0) return horn_gid[base];
     double x, y;
@@ -124,22 +142,27 @@ static int horn_canon(Font *f, int base) {
     return horn_gid[base];
 }
 
+// true if the combining mark attaches above the base letter
 static int is_above(int mark) {
     return mark == 0x300 || mark == 0x301 || mark == 0x302 || mark == 0x303 ||
            mark == 0x306 || mark == 0x307 || mark == 0x308 || mark == 0x309 || mark == 0x30C;
 }
 
+// maps a cyrillic twin back to its latin source letter, or returns cp itself
 static int latin_src(int cp) {
     int l = latin_of_cyr(cp);
     return l >= 0 ? l : cp;
 }
 
+// true for latin and cyrillic uppercase codepoints
 static int is_upper_cp(int cp) {
     return (cp >= 'A' && cp <= 'Z') || (cp >= 0x0410 && cp <= 0x042F) ||
            cp == 0x0401 || cp == 0x0404 || cp == 0x0406 || cp == 0x0407 || cp == 0x0490;
 }
 
+// canonical glyph id per dot size: index 0 is the 96-unit dot, 1 the 92-unit dot
 static int dot_gid_tab[2] = {-1, -1};
+// returns (and lazily creates) the canonical dot glyph of a given size
 static int dot_canon(Font *f, int size) {
     int k = size == 96 ? 0 : 1;
     if (dot_gid_tab[k] >= 0) return dot_gid_tab[k];
@@ -151,9 +174,10 @@ static int dot_canon(Font *f, int size) {
     return dot_gid_tab[k];
 }
 
-typedef enum { PL_HORN, PL_CEDILLA, PL_OGONEK, PL_DOT, PL_ABOVE } PlanKind;
-typedef struct { PlanKind kind; int m; double x, y, s; double size; } Plan;
+typedef enum { PL_HORN, PL_CEDILLA, PL_OGONEK, PL_DOT, PL_ABOVE } PlanKind;  // which attached piece a plan entry is
+typedef struct { PlanKind kind; int m; double x, y, s; double size; } Plan;  // one pending mark attachment
 
+// composes base + marks into a composite glyph, then registers ccmp and kerning
 static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, LetterInfo *info,
                       LetterInfo *dotless, LetterInfo *jdot, CcmpRule *rule, int *nrule) {
     int base = latin_src(basecp);
@@ -161,9 +185,10 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
     for (int i = 0; i < nm; i++)
         if (is_above(marks[i])) { any_above = 1; n_above++; }
     LetterInfo *wi = &info[basecp];
-    if (any_above && base == 'i') wi = dotless;
-    else if (any_above && base == 'j') wi = jdot;
+    if (any_above && base == 'i') wi = dotless;            // dotted stem would collide: use dotless i
+    else if (any_above && base == 'j') wi = jdot;          // likewise for j
 
+    // x center the marks attach to
     double cx;
     if (base == 'J') cx = 430;
     else if (base == 'j') cx = 200;
@@ -176,6 +201,7 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
         cx = (bb.x0 + bb.x1) / 2;
     }
 
+    // build the composite skeleton: base letter first
     Glyph comp;
     glyph_init(&comp);
     Glyph wr;
@@ -193,6 +219,7 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
     glyph_append_moved(&comp, &wr, 0, 0);
     glyph_free(&wr);
 
+    // below-base attachments: horn, cedilla, ogonek, dot
     Plan plans[4];
     int np = 0;
     for (int i = 0; i < nm; i++) {
@@ -223,17 +250,18 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
             plans[np++] = (Plan){PL_OGONEK, mk, ox, 0, 1, 0};
         } else if (mk == 0x0323) {
             double dx = cx, dy = -92, sz = 96;
-            if (base == 'y') { dx = 318; dy = -78; sz = 92; }
+            if (base == 'y') { dx = 318; dy = -78; sz = 92; } // y keeps the dot clear of the tail
             glyph_dot(&comp, dx, dy, sz);
             plans[np++] = (Plan){PL_DOT, mk, dx, dy, 1, sz};
         }
     }
 
+    // above-base attachments: stacked from the letter's top upward
     double y = 590;
     if (is_upper_cp(basecp)) y = 765;
     else if (basecp < 128 && strchr("bdfhklt", basecp)) y = 795;
-    if (n_above > 1) y -= 12;
-    double scale = n_above > 1 ? 0.84 : 1.0;
+    if (n_above > 1) y -= 12;                              // two marks: raise the stack
+    double scale = n_above > 1 ? 0.84 : 1.0;               // ...and shrink each mark
     for (int i = 0; i < nm; i++) {
         int mk = marks[i];
         if (!is_above(mk)) continue;
@@ -246,20 +274,22 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
         glyph_append_moved(&comp, &a, cx, y);
         glyph_free(&a);
         plans[np++] = (Plan){PL_ABOVE, mk, cx, y, scale, 0};
-        y = y + top + 22;
+        y = y + top + 22;                                  // next mark starts above this one
     }
 
+    // measure the softened composite to derive the final advance
     Box ob;
     if (!soft_ink(&comp, 0.0, &ob)) ob = (Box){0, 0, 0, 0};
     glyph_free(&comp);
 
     double lsb = info[basecp].lsb, rsb = info[basecp].rsb;
     double bx0 = info[basecp].ubx0, bx1 = info[basecp].ubx1;
-    double lsb2 = fmax(lsb, fmax(0, bx0 - ob.x0) + 10);
+    double lsb2 = fmax(lsb, fmax(0, bx0 - ob.x0) + 10);     // never tighter than the bare letter + 10
     double rsb2 = fmax(rsb, fmax(0, ob.x1 - bx1) + 10);
-    double T = lsb2 - bx0;
+    double T = lsb2 - bx0;                                 // translate so marks land at T
     double adv = lsb2 + (bx1 - bx0) + rsb2;
 
+    // emit the composite: the base letter plus one component per plan
     Comp parts[8];
     int nc = 0;
     parts[nc].gid = wi->gid;
@@ -272,17 +302,18 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
         Comp *c = &parts[nc++];
         c->s = 1;
         switch (pl->kind) {
-        case PL_HORN:    c->gid = horn_canon(f, base); c->dx = T; c->dy = 0; break;
-        case PL_CEDILLA: c->gid = mark_gid(f, 0x0327); c->dx = pl->x + T; c->dy = 0; break;
-        case PL_OGONEK:  c->gid = mark_gid(f, 0x0328); c->dx = pl->x + T; c->dy = 0; break;
-        case PL_DOT:     c->gid = dot_canon(f, (int)pl->size); c->dx = pl->x + T; c->dy = pl->y; break;
-        case PL_ABOVE:   c->gid = mark_gid(f, pl->m); c->dx = pl->x + T; c->dy = pl->y; c->s = pl->s; break;
+            case PL_HORN:    c->gid = horn_canon(f, base);          c->dx = T;         c->dy = 0;      break;
+            case PL_CEDILLA: c->gid = mark_gid(f, 0x0327);          c->dx = pl->x + T; c->dy = 0;      break;
+            case PL_OGONEK:  c->gid = mark_gid(f, 0x0328);          c->dx = pl->x + T; c->dy = 0;      break;
+            case PL_DOT:     c->gid = dot_canon(f, (int)pl->size);  c->dx = pl->x + T; c->dy = pl->y;  break;
+            case PL_ABOVE:   c->gid = mark_gid(f, pl->m);           c->dx = pl->x + T; c->dy = pl->y;  c->s = pl->s; break;
         }
     }
     int gid = add_composite(f, cp, adv, parts, nc);
 
     gid_register(cp, gid);
     kern_add_variant(basecp, cp);
+    // ccmp rule: (base, mark...) -> cp, so nfd text composes back
     rule[*nrule].n = 1 + nm;
     rule[*nrule].seq[0] = basecp;
     for (int i = 0; i < nm; i++) rule[*nrule].seq[1 + i] = marks[i];
@@ -290,12 +321,14 @@ static void add_entry(Font *f, int cp, int basecp, const int *marks, int nm, Let
     (*nrule)++;
 }
 
+// adds one single-mark compose entry straight from the table
 static void add_single(Font *f, const ComposeEntry *e, LetterInfo *info, LetterInfo *dotless,
                        LetterInfo *jdot, CcmpRule *rule, int *nrule) {
     int marks[1] = {e->mark};
     add_entry(f, e->cp, e->base, marks, 1, info, dotless, jdot, rule, nrule);
 }
 
+// adds a standalone combining mark, anchored on its own advance
 static int add_combining(Font *f, int cp) {
     if (cp == 0x031B) {
         Glyph g;
@@ -314,6 +347,7 @@ static int add_combining(Font *f, int cp) {
     return add_composite(f, cp, 0, &c, 1);
 }
 
+// sorts ccmp rules longest-first so longer sequences match before shorter ones
 static void sort_rules(CcmpRule *r, int n) {
     for (int i = 1; i < n; i++) {
         CcmpRule t = r[i];
@@ -323,6 +357,7 @@ static void sort_rules(CcmpRule *r, int n) {
     }
 }
 
+// builds every glyph and writes the TrueType file; returns 0 on success
 int sinter_font_build(const char *out) {
     for (int i = 0; i < 0x40; i++) canon_gid[i] = -1;
     for (int i = 0; i < 128; i++) horn_gid[i] = -1;
@@ -333,6 +368,7 @@ int sinter_font_build(const char *out) {
     memset(info, 0, sizeof info);
     for (int i = 0; i < 0x500; i++) info[i].gid = -1;
 
+    // .notdef: an outer box with an inner rectangle removed
     Glyph g;
     glyph_init(&g);
     glyph_box(&g, BOX(60, 0, 540, 700));
@@ -340,18 +376,21 @@ int sinter_font_build(const char *out) {
     add_plain(&f, &g, -1, 600);
     glyph_free(&g);
 
+    // space: an advance-only record at gid 1
     GlyphRec sp = {0};
     sp.cp = 32;
     sp.adv = 325;
     font_push(&f, sp);
     gid_register(32, 1);
 
+    // ascii letters
     for (int cp = 33; cp <= 126; cp++) {
         if (!build_ascii_glyph(cp, &g)) return 1;
         add_letter(&f, &g, cp, &info[cp]);
         glyph_free(&g);
     }
 
+    // dotless i: a bare stem, reusing the i skeleton
     {
         Path p;
         path_init(&p);
@@ -362,6 +401,7 @@ int sinter_font_build(const char *out) {
         glyph_free(&g);
     }
 
+    // letters drawn directly: d-stroke, l-stroke, d-stroke (upper), oe ligature...
     {
         int direct[] = {0x0110, 0x0111, 0x0141, 0x0142, 0x0152, 0x0153};
         for (int i = 0; i < 6; i++) {
@@ -372,11 +412,13 @@ int sinter_font_build(const char *out) {
         }
     }
 
+    // dotless j, kept out of the cmap (cp reset to -1 below)
     build_ext_glyph(0x0237, &g);
     add_letter(&f, &g, 0x0237, &jdot);
     f.g[jdot.gid].cp = -1;
     glyph_free(&g);
 
+    // punctuation and symbols
     {
         static const int SYMS[] = {0x2019, 0x2018, 0x201A, 0x201C, 0x201D, 0x201E, 0x2039, 0x203A,
             0x00AB, 0x00BB, 0x2013, 0x2014, 0x2026, 0x2022, 0x00B7, 0x00B0, 0x00D7, 0x00F7,
@@ -389,6 +431,7 @@ int sinter_font_build(const char *out) {
         }
     }
 
+    // cyrillic twins reuse the latin outlines as composites
     {
         static const int LATIN_TWINS[] = {'A','B','E','K','M','H','O','P','C','T','X','I','a','e','o','p','c','x','y','i'};
         for (unsigned i = 0; i < sizeof LATIN_TWINS / sizeof LATIN_TWINS[0]; i++) {
@@ -405,6 +448,7 @@ int sinter_font_build(const char *out) {
         }
     }
 
+    // cyrillic letters with their own strokes
     {
         static const int DRAWN[] = {
             0x0411, 0x0413, 0x0490, 0x0414, 0x0416, 0x0417, 0x0418, 0x041B, 0x041F, 0x0423,
@@ -423,6 +467,7 @@ int sinter_font_build(const char *out) {
         }
     }
 
+    // compose entries: latin-1 supplement, extended-a, vietnamese, cyrillic
     CcmpRule rules[N_LATIN1 + N_EXTA + N_VIET + N_CYRC];
     int nrule = 0;
     for (int i = 0; i < N_LATIN1; i++) add_single(&f, &LATIN1[i], info, &dotless, &jdot, rules, &nrule);
@@ -437,6 +482,7 @@ int sinter_font_build(const char *out) {
         add_entry(&f, CYRC[i].cp, CYRC[i].base, marks, 1, info, &dotless, &jdot, rules, &nrule);
     }
 
+    // extra space widths: nbsp, thin space, narrow nbsp
     struct { int cp; double adv; } spaces[] = {{0x00A0, 340}, {0x2009, 120}, {0x202F, 120}};
     for (int i = 0; i < 3; i++) {
         GlyphRec r = {0};
@@ -446,6 +492,7 @@ int sinter_font_build(const char *out) {
         gid_register(r.cp, gid);
     }
 
+    // standalone combining marks
     int combining[] = {0x0300, 0x0301, 0x0302, 0x0303, 0x0306, 0x0307, 0x0308, 0x0309,
                        0x030C, 0x031B, 0x0323, 0x0327, 0x0328};
     for (int i = 0; i < 13; i++) {
@@ -453,9 +500,11 @@ int sinter_font_build(const char *out) {
         gid_register(combining[i], gid);
     }
 
+    // cmap registration for everything not already registered above
     for (int i = 0; i < f.n; i++)
         if (f.g[i].cp >= 0 && f.g[i].cp < 0x10000) gid_register(f.g[i].cp, i);
 
+    // gpos kerning pairs + gsub ccmp rules
     KernPair *kp = NULL;
     int nk = kern_pairs(&kp);
     Buf gpos = {0}, gsub = {0};
@@ -480,11 +529,13 @@ int sinter_font_build(const char *out) {
     return 0;
 }
 
+// returns the version string of the builder
 const char *sinter_font_version(void) {
     return SINTER_FONT_VERSION;
 }
 
 #ifndef SINTER_FONT_NO_MAIN
+// writes sinter-font.ttf (or the path argument) and prints a short report
 int main(int argc, char **argv) {
     const char *out = argc > 1 ? argv[1] : "sinter-font.ttf";
     if (sinter_font_build(out) != 0)

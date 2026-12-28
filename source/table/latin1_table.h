@@ -1,3 +1,9 @@
+// source/table/latin1_table.h
+// Latin-1 supplement compose table for the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
+// one compose entry: target codepoint, base letter and single combining mark
 typedef struct { int cp; char base; int mark; } ComposeEntry;
 
 static const ComposeEntry LATIN1[] = {

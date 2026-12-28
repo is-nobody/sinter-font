@@ -1,3 +1,9 @@
+// source/table/exta_table.h
+// Latin extended-a compose table for the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
+// entries reuse the ComposeEntry type from latin1_table.h
 static const ComposeEntry EXTA[] = {
     {0x0102, 'A', 0x0306},
     {0x0103, 'a', 0x0306},

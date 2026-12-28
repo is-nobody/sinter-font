@@ -1,3 +1,9 @@
+// source/table/cyr_table.h
+// Cyrillic compose table for the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
+// one cyrillic entry: target codepoint, base letter and single combining mark
 typedef struct { int cp; int base; int mark; } CyrEntry;
 
 static const CyrEntry CYRC[] = {

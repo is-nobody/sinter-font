@@ -1,3 +1,9 @@
+// source/table/strong_table.h
+// Extra strong-glyph codepoints for the Sinter font library
+// https://github.com/is-nobody/sinter-font
+// MIT license
+
+// non-ascii codepoints that take the strong (wider) soften radius
 static const int STRONG_EXTRA[] = {
     0x00A1,
     0x00AB,
